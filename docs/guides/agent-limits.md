@@ -42,9 +42,14 @@ by each.
 Nexus reads the limits when it starts. Restart the app, and its background service if it keeps agents running, after a
 change.
 
+To check a computer, run `nexus policy status` on it. It prints the limits in effect and the file or policy that sets
+each one. It exits with 1 when it cannot read part of the policy. `--json` prints the same for a script.
+
 ## What happens to sessions
 
-- A person who starts a session in a higher mode, or switches to one, is refused and told why.
+- The app shows the modes above the limit as locked, with the limit under them. New sessions start within it. It
+  lists only the allowed agents.
+- A person who asks for a higher mode another way is refused and told why.
 - A session saved in a higher mode runs within the limit the next time it starts. Its transcript says so.
 - A subsession, a scheduled session and a bot run on this computer start within the limit.
 - A custom ACP agent uses its own permission settings, which Nexus cannot lower. It does not start or resume under a limit

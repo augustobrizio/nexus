@@ -84,6 +84,16 @@ impl serde::Serialize for AllowedAgents {
     }
 }
 
+/// One place that sets limits, for a person or an administrator who asks where a limit comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitSource {
+    /// The file's path, or the operating system's policy by name.
+    pub place: String,
+    pub limits: OrgLimits,
+    /// What could not be read there, one line each.
+    pub errors: Vec<String>,
+}
+
 /// The limits in effect. The default has none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OrgLimits {
@@ -182,19 +192,42 @@ impl OrgLimits {
         (limits, errors.into_iter().map(named).collect())
     }
 
-    /// The limits in this computer's managed JSON files. `NEXUS_MANAGED_CONFIG` names another file than the machine's
-    /// own, and anyone can set a variable: it can add a limit, never lift the machine's.
+    /// The limits in this computer's managed JSON files, together ([`Self::managed_files`]).
     pub fn from_managed_files() -> (OrgLimits, Vec<String>) {
+        OrgLimits::together(OrgLimits::managed_files())
+    }
+
+    /// The limits that hold when every one of `sources` applies, and all that could not be read.
+    pub fn together(sources: impl IntoIterator<Item = LimitSource>) -> (OrgLimits, Vec<String>) {
+        sources.into_iter().fold(
+            Default::default(),
+            |(limits, mut errors): (OrgLimits, Vec<String>), source| {
+                errors.extend(source.errors);
+                (limits.and(source.limits), errors)
+            },
+        )
+    }
+
+    /// This computer's managed JSON files that set a limit, or that could not be read. `NEXUS_MANAGED_CONFIG` names
+    /// another file than the machine's own, and anyone can set a variable: it can add a limit, never lift the machine's.
+    pub fn managed_files() -> Vec<LimitSource> {
         let env = |name: &str| std::env::var(name).ok();
         let machine = managed_config_path(&|name| env(name).filter(|_| name != "NEXUS_MANAGED_CONFIG"));
         let named = managed_config_path(&env);
-        let (mut limits, mut errors) = OrgLimits::from_managed_file(&machine);
-        if named != machine {
-            let (more, unread) = OrgLimits::from_managed_file(&named);
-            limits = limits.and(more);
-            errors.extend(unread);
+        let mut paths = vec![machine];
+        if !paths.contains(&named) {
+            paths.push(named);
         }
-        (limits, errors)
+        let read = |path: std::path::PathBuf| {
+            let (limits, errors) = OrgLimits::from_managed_file(&path);
+            LimitSource {
+                place: path.display().to_string(),
+                limits,
+                errors,
+            }
+        };
+        let sets = |source: &LimitSource| source.limits != OrgLimits::default() || !source.errors.is_empty();
+        paths.into_iter().map(read).filter(sets).collect()
     }
 
     /// The limits that hold when both apply.
@@ -271,8 +304,13 @@ impl OrgLimits {
         }
     }
 
+    /// The modes `agent` offers within the limit, lowest first.
+    pub fn offered(&self, agent: SessionAgent) -> Vec<PermissionMode> {
+        driver::modes_within(agent, self.max_mode.unwrap_or(PermissionMode::BypassPermissions))
+    }
+
     /// The mode a session nobody asks about starts in: `mode`, or the highest one `agent` offers within the limit.
-    pub(crate) fn lowered(&self, agent: SessionAgent, mode: PermissionMode) -> Result<PermissionMode, String> {
+    pub fn lowered(&self, agent: SessionAgent, mode: PermissionMode) -> Result<PermissionMode, String> {
         let Some(max) = self.max_mode.filter(|max| mode.rank() > max.rank()) else {
             return Ok(mode);
         };

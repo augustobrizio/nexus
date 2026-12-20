@@ -8,9 +8,10 @@
 
 use crate::support;
 
-use nexus_workbench::event::{PermissionMode, SessionAgent, WbEvent};
+use nexus_workbench::agent_switch::AgentSwitch;
+use nexus_workbench::event::{PermissionMode, SessionAgent, Via, WbEvent};
 use nexus_workbench::org_limits::OrgLimits;
-use nexus_workbench::{LaunchRequest, Limits, StartChild, ThreadPatch, Workbench};
+use nexus_workbench::{LaunchRequest, Limits, OrchCode, StartChild, ThreadPatch, Workbench};
 use support::cross::done;
 use support::*;
 
@@ -19,7 +20,14 @@ use PermissionMode::{AcceptEdits, Auto, BypassPermissions, Default as Ask, Plan}
 const MODES: [PermissionMode; 5] = [Plan, Ask, AcceptEdits, Auto, BypassPermissions];
 
 fn limit(s: &Setup, max: Option<PermissionMode>) {
-    *s.host.org_limits.lock().unwrap_or_else(|p| p.into_inner()) = OrgLimits { max_mode: max };
+    *s.host.org_limits.lock().unwrap_or_else(|p| p.into_inner()) = OrgLimits {
+        max_mode: max,
+        agents: None,
+    };
+}
+
+fn allow(s: &Setup, ids: &[&str]) {
+    *s.host.org_limits.lock().unwrap_or_else(|p| p.into_inner()) = OrgLimits::from_agents(ids.iter().copied()).0;
 }
 
 /// The mode a launch gives Claude Code: `--permission-mode`.
@@ -178,4 +186,50 @@ async fn walk(s: &Setup, workbench: &mut Workbench, lead: &str, max: PermissionM
         }
         Move::Say => say(workbench, lead, &format!("Go on {n}")).await,
     }
+}
+
+/// An agent the organization does not allow starts by no way in: a new session, a subsession, a switch, or a session
+/// saved before the limit. The saved session keeps its history, and runs again once the agent is allowed.
+#[tokio::test]
+async fn an_agent_the_organization_does_not_allow_starts_nowhere() {
+    let s = setup("org-agents", Limits::default());
+    let mut codex = new_root(&s.project, "Look around");
+    codex.agent = SessionAgent::Codex;
+    let saved = root(&s, codex.clone()).await;
+    let lead = root_at_work(&s, new_root(&s.project, "relay Plan the release")).await;
+    s.workbench.restart(&saved.id).unwrap_or_else(|e| panic!("{e}"));
+    allow(&s, &["claude", "nexus"]);
+    let before = launches(&s).len();
+    let refused = |why: &str| assert!(why.contains("Your organization doesn't allow Codex"), "{why}");
+
+    let created = s.workbench.create_thread(codex).await;
+    refused(&created.expect_err("a new session"));
+    let help = child(SessionAgent::Codex, "Help");
+    let started = s.workbench.start_child(&lead.id, help).await;
+    let why = started.expect_err("a subsession");
+    assert_eq!(why.code, OrchCode::AgentNotAllowed);
+    refused(&why.message);
+    let switch = AgentSwitch {
+        expected_agent: SessionAgent::Claude,
+        agent: SessionAgent::Codex,
+        model: None,
+        effort: None,
+        via: Via::Nexus,
+        account: None,
+        fast: false,
+    };
+    let switched = s.workbench.switch_agent(&lead.id, switch).await;
+    refused(&switched.expect_err("a switch"));
+
+    let again = reopen(&s, Limits::default());
+    let sent = again.send(&saved.id, "And now?").await;
+    refused(&sent.expect_err("a saved session"));
+    let events = again.events(&saved.id, 0).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(turn_ends(&events).len(), 1, "its history stays");
+    let codex_started = |launch: &LaunchRequest| launch.agent == SessionAgent::Codex;
+    assert!(!launches(&s)[before..].iter().any(codex_started));
+
+    allow(&s, &["claude", "codex"]);
+    say(&again, &saved.id, "And now that it is allowed?").await;
+    done(s).await;
 }

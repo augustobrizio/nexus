@@ -809,6 +809,11 @@ pub async fn runtime_starts_and_resumes_no_custom_agent_under_an_organization_li
         refused.contains("Your organization limits permission modes"),
         "{refused}"
     );
+    let only_codex = crate::org_limits::OrgLimits::from_agents(["codex"]).0;
+    let limits = std::mem::replace(&mut *fixture.host.4.lock().expect("allow one agent"), only_codex);
+    let not_allowed = fixture.try_fresh(&wb).await.err().expect("refuse another agent");
+    assert!(not_allowed.contains("It allows: Codex."), "{not_allowed}");
+    *fixture.host.4.lock().expect("restore the limit") = limits;
     assert!(fixture.trace().is_empty(), "no process started");
     assert!(wb.custom_acp_history().threads().expect("read history").is_empty());
 

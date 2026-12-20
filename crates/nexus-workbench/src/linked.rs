@@ -245,6 +245,13 @@ impl Default for SubsessionAgents {
 }
 
 impl SubsessionAgents {
+    pub(crate) const NONE: SubsessionAgents = SubsessionAgents([false; SessionAgent::ALL.len()]);
+
+    /// The agents on in both.
+    pub(crate) fn and(self, other: SubsessionAgents) -> SubsessionAgents {
+        SubsessionAgents(std::array::from_fn(|ix| self.0[ix] && other.0[ix]))
+    }
+
     /// Every agent on.
     pub fn all() -> SubsessionAgents {
         SubsessionAgents([true; SessionAgent::ALL.len()])
@@ -542,9 +549,21 @@ pub(crate) fn plan_only_labels(agents: SubsessionAgents) -> Vec<&'static str> {
 }
 
 impl Workbench {
-    /// Refuses `agent` when the person turned it off for subsessions ([`SubsessionAgents`]): `start_session`,
-    /// `schedule_session` and `handoff_session` check it.
+    /// The agents a subsession may run here: the person's switches, less those the organization does not allow.
+    pub(crate) fn subsession_agents(&self) -> SubsessionAgents {
+        let limits = self.org_limits();
+        SessionAgent::ALL
+            .into_iter()
+            .filter(|agent| limits.agent_refusal(*agent).is_some())
+            .fold(self.config().subsession_agents, |on, agent| on.with(agent, false))
+    }
+
+    /// Refuses `agent` when the organization does not allow it, or the person turned it off for subsessions
+    /// ([`SubsessionAgents`]): `start_session`, `schedule_session` and `handoff_session` check it.
     pub(crate) fn subsession_agent_allowed(&self, agent: SessionAgent) -> Result<(), OrchError> {
+        if let Some(refusal) = self.org_limits().agent_refusal(agent) {
+            return refuse(OrchCode::AgentNotAllowed, refusal);
+        }
         if self.config().subsession_agents.allows(agent) {
             return Ok(());
         }
@@ -1558,24 +1577,11 @@ impl Workbench {
     /// own reasoning effort. Every agent process starts after this check.
     pub(crate) fn clamp_to_ceiling(&self, record: ThreadRecord) -> crate::Result<ThreadRecord> {
         let limits = self.org_limits();
-        if let Some(refusal) = limits.agent_refusal(record.summary.agent) {
-            return Err(refusal);
-        }
-        if record.summary.parent_thread_id.is_none() && limits.max_mode.is_none() {
-            return Ok(record);
-        }
-        let ancestors = self.ancestors(&record)?;
-        let mode = self
-            .mode_ceiling(&ancestors)
-            .map_or(record.summary.permission_mode, |ceiling| {
-                record.summary.permission_mode.lower(ceiling)
-            });
-        // A mode the agent does not offer would run in its own default, which may be looser: the highest one it offers
-        // below, or no run at all.
-        let mode = match mode_refusal(record.summary.agent, mode, mode) {
-            None => mode,
-            Some(refusal) => *modes_within(record.summary.agent, mode).last().ok_or(refusal)?,
+        let above: Option<Vec<PermissionMode>> = match &record.summary.parent_thread_id {
+            Some(_) => Some(self.ancestors(&record)?.iter().map(|a| self.mode_in_force(a)).collect()),
+            None => None,
         };
+        let mode = limits.start_mode(record.summary.agent, record.summary.permission_mode, above.as_deref())?;
         if mode == record.summary.permission_mode {
             return Ok(record);
         }

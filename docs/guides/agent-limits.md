@@ -1,9 +1,9 @@
 # Limit what agents may do on managed computers
 
-An administrator can set the highest permission mode a Code session may run in. Nexus applies it to every agent it
-starts, so one setting covers them all, whichever agent a person picks.
+An administrator can set the highest permission mode a Code session may run in, and the agents that may run. Nexus
+applies both to every session it starts, so one policy covers every agent.
 
-## Set the limit
+## Set the highest permission mode
 
 The value is a mode's id. From least to most access:
 
@@ -17,20 +17,29 @@ The value is a mode's id. From least to most access:
 
 The mode menu may show an agent's own words, such as "Manual" for `default` in Claude Code.
 
-Set it in any of these places. When more than one sets it, the lowest mode holds.
+## Set the allowed agents
 
-- macOS configuration profile, domain `xyz.nexus.mac`: the text `MaxPermissionMode`.
-- Windows Group Policy, `HKLM\Software\Policies\Nexus`: the `REG_SZ` value `MaxPermissionMode`.
+The value names agents by id: `claude`, `codex`, `nexus`, `antigravity`, `opencode`, `grok`, and `acp` for the ACP
+agents a person adds. When it is set, no other agent starts.
+
+## Where to set them
+
+Set them in any of these places. When more than one sets a limit, the lowest mode holds, and an agent must be allowed
+by each.
+
+- macOS configuration profile, domain `xyz.nexus.mac`: the texts `MaxPermissionMode` and `AllowedAgents`. Put commas
+  between agents.
+- Windows Group Policy, `HKLM\Software\Policies\Nexus`: the `REG_SZ` values `MaxPermissionMode` and `AllowedAgents`.
 - The managed JSON file, which only an administrator should be able to write:
   - macOS: `/Library/Application Support/Nexus/managed.json`
   - Windows: `%ProgramData%\Nexus\managed.json`
   - Linux: `/etc/nexus/managed.json`
 
 ```json
-{ "maxPermissionMode": "default" }
+{ "maxPermissionMode": "default", "allowedAgents": ["claude", "codex"] }
 ```
 
-Nexus reads the limit when it starts. Restart the app, and its background service if it keeps agents running, after a
+Nexus reads the limits when it starts. Restart the app, and its background service if it keeps agents running, after a
 change.
 
 ## What happens to sessions
@@ -40,11 +49,13 @@ change.
 - A subsession, a scheduled session and a bot run on this computer start within the limit.
 - A custom ACP agent uses its own permission settings, which Nexus cannot lower. It does not start or resume under a limit
   below `bypassPermissions`, and the agent picker leaves it out.
+- A session of an agent that is not allowed does not start. Its history stays.
 
-A value that names no mode, or a managed file that Nexus cannot read, counts as `plan`. Nexus logs the reason.
+A mode Nexus does not know counts as `plan`. A list that names no agent it knows allows none. When Nexus cannot read a
+managed file, no session starts. Nexus logs the reason.
 
 ## What it does not cover
 
-The limit applies to sessions that Nexus runs on this computer. It does not apply to an agent that a person starts
-outside Nexus or with `nexus claude` and the like, or to a cloud machine without its own managed file. To cover those,
+The limits apply to sessions that Nexus runs on this computer. They do not apply to an agent that a person starts
+outside Nexus, or with `nexus claude` and the like. A cloud machine needs its own managed file. To cover those,
 use the agent's own managed settings too.

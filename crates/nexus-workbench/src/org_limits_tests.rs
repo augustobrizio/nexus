@@ -4,7 +4,14 @@ use PermissionMode::{AcceptEdits, Auto, BypassPermissions, Default as Ask, Plan}
 const MODES: [PermissionMode; 5] = [Plan, Ask, AcceptEdits, Auto, BypassPermissions];
 
 fn up_to(mode: PermissionMode) -> OrgLimits {
-    OrgLimits { max_mode: Some(mode) }
+    OrgLimits {
+        max_mode: Some(mode),
+        agents: None,
+    }
+}
+
+fn only(ids: &[&str]) -> OrgLimits {
+    OrgLimits::from_agents(ids.iter().copied()).0
 }
 
 #[test]
@@ -80,7 +87,7 @@ fn a_managed_file_gives_its_limit_or_the_strictest() {
     let path = dir.join("managed.json");
     assert_eq!(
         OrgLimits::from_managed_file(&path),
-        (OrgLimits::default(), None),
+        (OrgLimits::default(), vec![]),
         "no file"
     );
     let read = |text: &str| {
@@ -89,22 +96,27 @@ fn a_managed_file_gives_its_limit_or_the_strictest() {
     };
     for mode in MODES {
         let text = format!(r#"{{"org":"acme","maxPermissionMode":"{}"}}"#, mode.as_str());
-        assert_eq!(read(&text), (up_to(mode), None));
+        assert_eq!(read(&text), (up_to(mode), vec![]));
     }
     for unset in [r#"{"org":"acme"}"#, r#"{"maxPermissionMode":null}"#] {
-        assert_eq!(read(unset), (OrgLimits::default(), None), "{unset}");
+        assert_eq!(read(unset), (OrgLimits::default(), vec![]), "{unset}");
     }
-    for broken in [
-        "",
-        "{",
-        r#"{"maxPermissionMode":"ask"}"#,
-        r#"{"maxPermissionMode":""}"#,
-        r#"{"maxPermissionMode":1}"#,
-        r#"{"maxPermissionMode":["plan"]}"#,
-    ] {
-        let (limits, error) = read(broken);
+    for broken in ["", "{", "[1"] {
+        let (limits, errors) = read(broken);
         assert_eq!(limits, OrgLimits::STRICTEST, "{broken}");
-        assert!(error.is_some_and(|why| why.contains("Plan only")), "{broken}");
+        assert!(errors[0].contains("no session starts"), "{broken}");
+    }
+    for wrong in [r#""ask""#, r#""""#, "1", r#"["plan"]"#] {
+        let (limits, errors) = read(&format!(r#"{{"maxPermissionMode":{wrong}}}"#));
+        assert_eq!(limits, up_to(Plan), "{wrong}");
+        assert!(errors[0].contains("Plan only"), "{wrong}");
+    }
+    let both = read(r#"{"maxPermissionMode":"auto","allowedAgents":["claude","acp"]}"#);
+    assert_eq!(both, (up_to(Auto).and(only(&["claude", "acp"])), vec![]));
+    for wrong in ["[]", r#""claude""#, "{}", "[1]", r#"["cursor"]"#] {
+        let (limits, errors) = read(&format!(r#"{{"allowedAgents":{wrong}}}"#));
+        assert_eq!(limits, only(&[]), "{wrong}");
+        assert!(errors[0].contains("no session starts"), "{wrong}");
     }
     std::fs::remove_file(&path).expect("removed");
     std::fs::create_dir(&path).expect("a folder in its place");
@@ -114,4 +126,26 @@ fn a_managed_file_gives_its_limit_or_the_strictest() {
         "unreadable"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_agent_runs_only_when_every_policy_allows_it() {
+    let every = || SessionAgent::ALL.into_iter().chain([SessionAgent::Acp]);
+    for agent in every() {
+        assert_eq!(OrgLimits::default().agent_refusal(agent), None);
+        let limits = only(&[agent.as_str()]);
+        for other in every() {
+            assert_eq!(limits.agent_refusal(other).is_some(), other != agent, "{other:?}");
+        }
+        assert_eq!(limits.and(OrgLimits::default()), limits);
+        assert_eq!(limits.and(only(&["claude", "acp", agent.as_str()])), limits);
+    }
+    let none = only(&["claude"]).and(only(&["codex"]));
+    assert!(every().all(|agent| none.agent_refusal(agent).is_some()));
+    let said = only(&["claude", "nexus"]).agent_refusal(SessionAgent::Codex);
+    let said = said.expect("refused");
+    assert!(
+        said.contains("doesn't allow Codex") && said.contains("Claude Code, Nexus"),
+        "{said}"
+    );
 }

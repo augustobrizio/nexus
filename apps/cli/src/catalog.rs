@@ -225,6 +225,7 @@ pub const MEMBER_COMMANDS: Rows = &[
 pub const POLICY_VERBS: &[&str] = &[
     "show",
     "status",
+    "log",
     "set",
     "test",
     "controls",
@@ -256,6 +257,10 @@ const POLICY_OTHER_COMMANDS: Rows = &[
     (
         "status",
         "The limits your organization sets for agents on this computer",
+    ),
+    (
+        "log [--since 7d] [--details]",
+        "What agents did on this computer, and who approved it (--json: one object per line)",
     ),
     (
         "set <target> --allow a,b --deny c",

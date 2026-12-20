@@ -59,6 +59,37 @@ each one. It exits with 1 when it cannot read part of the policy. `--json` print
 A mode Nexus does not know counts as `plan`. A list that names no agent it knows allows none. When Nexus cannot read a
 managed file, no session starts. Nexus logs the reason.
 
+## See what agents did
+
+`nexus policy log` prints what agents did in the Code sessions on a computer. It reads the log that Nexus keeps there. Every
+agent's actions read the same. It sends nothing. By default it goes back 7 days. `--since` takes `24h`, `30d` or a day.
+
+With `--json` it prints one object per line, for a log collector:
+
+```json
+{"at":"2026-12-20T14:03:11.000Z","session":"5f0c…","agent":"claude","mode":"default","event":"tool","tool":"Bash","asked":true,"decision":"allow","decidedBy":"person","failed":false,"folder":"/work/app"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `event` | `tool` for a tool call, `limitApplied` when the limit lowered a session, `modeChanged` or `agentChanged`. |
+| `mode` | The session's mode at the time. `null` for actions before a session's first mode change. |
+| `asked` | Whether Nexus asked the person, in the conversation or in its terminal. When `false`, the agent acted under its mode and its own rules, or was refused before anyone was asked. `null` when Nexus has no record of it, which the table shows as Not recorded. One case is an agent that starts a session: Nexus asks on a card and does not save the answer. |
+| `decision` | `allow`, `allowSession`, `deny`, or `expired` when nobody answered. |
+| `decidedBy` | `person`, or `mode` when the session's mode answered for them. Plan only refuses every terminal command. |
+| `failed` | Whether the call ended in an error. `null` when it has no result. |
+
+The log has no messages, session titles or tool output. `--details` adds `target`, the command, path or address of each
+call, which can hold private data. For a command that the person edited before they ran it, that is the command that ran.
+
+Times are in UTC.
+
+A person can delete a session, and its actions go with it. To keep a record, collect the log often. A session that the
+limit refused to start is not in the log. The command exits with 1 when it cannot read part of the log, and says which.
+
+The actions of custom ACP agents are not in the log. Nexus keeps their history apart from every other reader. When such
+an agent ran in that time, the command says how many sessions are missing and exits with 1.
+
 ## What it does not cover
 
 The limits apply to sessions that Nexus runs on this computer. They do not apply to an agent that a person starts

@@ -548,6 +548,12 @@ fn dispatch(args: &Args, json: bool, style: &Style, ctx: &Context, saved: &Confi
             ctx.io.out(line)
         }));
     }
+    if command == "policy" && rest0 == Some("log") {
+        let places = crate::devices_serve::Places::of(ctx);
+        let service = Some(places.store()).filter(|path| path.is_file());
+        let stores: Vec<_> = places.desktop.into_iter().chain(service).collect();
+        return crate::policy_log::run(&stores, args, json, style, |line| ctx.io.out(line));
+    }
     if command == "budgets" && (rest0 == Some("help") || args.has("help")) {
         if json {
             return Ok(print(

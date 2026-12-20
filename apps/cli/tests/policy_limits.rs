@@ -1,4 +1,4 @@
-//! `nexus policy status` as an administrator runs it: the real command, on a computer with no
+//! `nexus policy status` and `nexus policy log` as an administrator runs them: the real command, on a computer with no
 //! sign-in.
 
 use std::path::{Path, PathBuf};
@@ -59,5 +59,16 @@ fn status_fails_on_a_policy_it_cannot_read() {
     let output = policy(&home, &["status"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(said(&output).contains("not valid JSON"), "{}", said(&output));
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn log_runs_without_a_sign_in_and_finds_nothing_on_a_new_computer() {
+    let home = home("log", "{}");
+    let output = policy(&home, &["log"]);
+    assert!(output.status.success(), "{}", said(&output));
+    assert!(said(&output).contains("No agent actions"), "{}", said(&output));
+    let output = policy(&home, &["log", "--since", "soon"]);
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
     let _ = std::fs::remove_dir_all(home);
 }

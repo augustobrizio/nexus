@@ -1589,18 +1589,17 @@ impl Workbench {
             saved.summary.permission_mode = mode;
         })?;
         // The person picked the mode, or left it, and is not here to be refused: the session says what changed it.
-        if limits.mode_refusal(record.summary.permission_mode).is_some() {
-            self.append(
-                &record.summary.id,
-                WbEvent::Notice {
-                    kind: None,
-                    text: format!(
-                        "Your organization limits permission modes on this computer, so this session runs in {}, not {}.",
-                        mode_label(mode),
-                        mode_label(record.summary.permission_mode),
-                    ),
-                },
-            )?;
+        let was = record.summary.permission_mode;
+        if limits.mode_refusal(was).is_some() {
+            let text = format!(
+                "Your organization limits permission modes on this computer, so this session runs in {}, not {}.",
+                mode_label(mode),
+                mode_label(was),
+            );
+            let lowered = crate::event::NoticeKind::OrgLimit { from: was, to: mode };
+            self.append(&record.summary.id, lowered.notice(text))?;
+        } else {
+            self.mark_mode(&record.summary.id, Some(was), &summary)?;
         }
         Ok(ThreadRecord {
             summary: ThreadSummary {
